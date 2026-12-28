@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>GPS Speedometer</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:#000;color:#fff;font-family:system-ui,sans-serif;text-align:center;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+main{max-width:480px;min-height:100%;margin:auto;padding:20px;display:flex;flex-direction:column;justify-content:space-between;gap:12px}
+#speed{font-size:min(38vw,11rem);font-weight:200;line-height:1;font-variant-numeric:tabular-nums}
+#unit,#status,small{color:#8e8e93}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.stats b{display:block;font-size:1.4rem;color:#e8912d;font-weight:500}
+.btns{display:flex;gap:10px}
+button{flex:1;font:inherit;border:0;border-radius:18px;padding:16px;background:#333;color:#fff}
+#start{background:#e8912d}
+input{font:inherit;width:100%;min-width:0;border:0;border-radius:18px;padding:14px;background:#222;color:#fff}
+#laptime{font-size:2.4rem;color:#e8912d;font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<main>
+<p id="status" aria-live="polite">Tap Start and allow location</p>
+<div><div id="speed">0</div><div id="unit">km/h</div></div>
+<div class="stats">
+<div><b id="dist">0.00</b><small id="dunit">km</small></div>
+<div><b id="avg">0</b><small>average</small></div>
+<div><b id="max">0</b><small>top speed</small></div>
+</div>
+<div>
+<div class="btns"><input id="target" type="number" inputmode="decimal" min="5" placeholder="Target speed" aria-label="Target speed"><button id="restart">Restart</button></div>
+<div id="laptime">0.0 s</div>
+<p id="lapmsg" aria-live="polite">Enter a target speed</p>
+<small id="laps"></small>
+</div>
+<div class="btns"><button id="start">Start</button><button id="units">mph</button><button id="reset">Reset</button></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let watch=null,last=null,now=0,dist=0,time=0,max=0,mph=false,lock=null;
+
+function metres(a,b){
+  const r=Math.PI/180;
+  const x=(b.longitude-a.longitude)*r*Math.cos((a.latitude+b.latitude)*r/2),y=(b.latitude-a.latitude)*r;
+  return Math.hypot(x,y)*6371000;
+}
+let goal=0,state='ready',t0=0,pv=0,pt=0,laps=[];
+const label=()=>$('target').value+' '+(mph?'mph':'km/h');
+const say=m=>$('lapmsg').textContent=m;
+function restart(){
+  const v=Number($('target').value);
+  goal=v>0?v/(mph?2.236936:3.6):0;
+  state='ready';$('laptime').textContent='0.0 s';
+  say(!goal?'Enter a target speed':watch===null?'Tap Start, then stay still':'Stay still until you see Waiting to move');
+  showLaps();
+}
+function showLaps(){
+  const same=laps.filter(l=>l.label===label()).map(l=>l.s);
+  $('laps').textContent=(same.length?'Best '+Math.min(...same).toFixed(1)+' s. ':'')+laps.slice(-5).reverse().map(l=>l.label+': '+l.s.toFixed(1)+' s').join(', ');
+}
+function lap(v,t){
+  if(!goal||state==='done'){pv=v;pt=t;return;}
+  if(state==='running'&&t-pt>5000){state='ready';say('GPS gap. Stop to try again.');}
+  if(!v){state='armed';$('laptime').textContent='0.0 s';say('Waiting to move');}
+  else if(state==='armed'){state='running';t0=pt;say('Timing…');}
+  if(state==='running'&&v>=goal){
+    const sec=(pt+(goal-pv)/(v-pv)*(t-pt)-t0)/1000;
+    state='done';laps.push({label:label(),s:sec});
+    $('laptime').textContent=sec.toFixed(1)+' s';say('Reached '+label()+'. Tap Restart to go again.');showLaps();
+  }
+  pv=v;pt=t;
+}
+setInterval(()=>{if(state==='running')$('laptime').textContent=((Date.now()-t0)/1000).toFixed(1)+' s';},100);
+function show(){
+  const k=mph?2.236936:3.6,d=mph?1609.344:1000;
+  $('speed').textContent=Math.round(now*k);
+  $('max').textContent=Math.round(max*k);
+  $('avg').textContent=Math.round(time?dist/time*k:0);
+  $('dist').textContent=(dist/d).toFixed(2);
+  $('unit').textContent=mph?'mph':'km/h';
+  $('dunit').textContent=mph?'miles':'km';
+  $('units').textContent=mph?'km/h':'mph';
+}
+function onPos(p){
+  const c=p.coords;
+  if(c.accuracy>30){now=0;if(state!=='done'){state='ready';if(goal)say('Weak signal. Stop to try again.');}$('status').textContent='Weak GPS signal. Move under open sky.';return show();}
+  $('status').textContent='Accuracy ±'+Math.round(c.accuracy)+' m';
+  if(!last){last=p;return;}
+  const dt=(p.timestamp-last.timestamp)/1000;
+  if(dt<=0)return;
+  const moved=metres(last.coords,c);
+  const has=Number.isFinite(c.speed)&&c.speed>=0;
+  const v=has?c.speed:moved/dt;
+  // Below about 2 km/h is usually GPS drift
+  now=v<0.6||(!has&&moved<c.accuracy/2)?0:v;
+  lap(now,p.timestamp);
+  if(!has&&!now&&dt<10)return show();
+  if(now){dist+=moved;time+=dt;max=Math.max(max,now);}
+  last=p;show();
+}
+function onError(e){
+  if(e.code===1){stop();$('status').textContent='Location is blocked. Allow it in your browser settings.';}
+  else $('status').textContent='Waiting for GPS…';
+}
+async function awake(){
+  try{lock=await navigator.wakeLock.request('screen');if(watch===null)lock.release();}catch(e){}
+}
+function stop(){
+  navigator.geolocation.clearWatch(watch);
+  watch=null;now=0;last=null;
+  if(lock)lock.release().catch(()=>{});
+  $('start').textContent='Start';$('status').textContent='Stopped';restart();show();
+}
+$('start').onclick=()=>{
+  if(watch!==null)return stop();
+  if(!navigator.geolocation){$('status').textContent='This browser has no GPS access.';return;}
+  $('status').textContent='Waiting for GPS…';$('start').textContent='Stop';
+  watch=navigator.geolocation.watchPosition(onPos,onError,{enableHighAccuracy:true,maximumAge:0});
+  restart();awake();
+};
+$('restart').onclick=restart;
+$('target').onchange=restart;
+$('units').onclick=()=>{mph=!mph;restart();show();};
+$('reset').onclick=()=>{dist=time=max=0;laps=[];restart();show();};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&watch!==null)awake();});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
