@@ -21,6 +21,8 @@ main{max-width:480px;min-height:100%;margin:auto;padding:20px;display:flex;flex-
 button{flex:1;font:inherit;border:0;border-radius:18px;padding:16px;background:#333;color:#fff}
 #start{background:#e8912d}
 input{font:inherit;width:100%;min-width:0;border:0;border-radius:18px;padding:14px;background:#222;color:#fff}
+.lap{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:#222;border-radius:14px;margin-top:6px;font-size:.95rem}
+.lap button{flex:0 0 auto;width:32px;height:32px;padding:0;border-radius:50%;background:#444;font-size:1.1rem;line-height:1}
 #laptime{font-size:2.4rem;color:#e8912d;font-variant-numeric:tabular-nums}
 </style>
 </head>
@@ -34,10 +36,10 @@ input{font:inherit;width:100%;min-width:0;border:0;border-radius:18px;padding:14
 <div><b id="max">0</b><small>top speed</small></div>
 </div>
 <div>
-<div class="btns"><input id="target" type="number" inputmode="decimal" min="5" placeholder="Target speed" aria-label="Target speed"><button id="restart">Restart</button></div>
+<div class="btns"><input id="target" type="number" inputmode="decimal" min="5" placeholder="Target speed" aria-label="Target speed"></div>
 <div id="laptime">0.0 s</div>
 <p id="lapmsg" aria-live="polite">Enter a target speed</p>
-<small id="laps"></small>
+<div id="laps"></div>
 </div>
 <div class="btns"><button id="start">Start</button><button id="units">mph</button><button id="reset">Reset</button></div>
 </main>
@@ -57,12 +59,18 @@ function restart(){
   const v=Number($('target').value);
   goal=v>0?v/(mph?2.236936:3.6):0;
   state='ready';$('laptime').textContent='0.0 s';
-  say(!goal?'Enter a target speed':watch===null?'Tap Start, then stay still':'Stay still until you see Waiting to move');
+  say(!goal?'Enter a target speed':watch===null?'Tap Start, then stay still':'Stay still until you see "waiting to move"');
   showLaps();
 }
 function showLaps(){
-  const same=laps.filter(l=>l.label===label()).map(l=>l.s);
-  $('laps').textContent=(same.length?'Best '+Math.min(...same).toFixed(1)+' s. ':'')+laps.slice(-5).reverse().map(l=>l.label+': '+l.s.toFixed(1)+' s').join(', ');
+  const box=$('laps');box.replaceChildren();
+  for(const l of laps.slice().reverse()){
+    const row=document.createElement('div');row.className='lap';
+    const txt=document.createElement('span');txt.textContent=l.label+': '+l.s.toFixed(1)+' s';
+    const del=document.createElement('button');del.textContent='×';del.setAttribute('aria-label','Delete this lap');
+    del.onclick=()=>{laps=laps.filter(x=>x!==l);showLaps();};
+    row.append(txt,del);box.append(row);
+  }
 }
 function lap(v,t){
   if(!goal||state==='done'){pv=v;pt=t;return;}
@@ -72,7 +80,7 @@ function lap(v,t){
   if(state==='running'&&v>=goal){
     const sec=(pt+(goal-pv)/(v-pv)*(t-pt)-t0)/1000;
     state='done';laps.push({label:label(),s:sec});
-    $('laptime').textContent=sec.toFixed(1)+' s';say('Reached '+label()+'. Tap Restart to go again.');showLaps();
+    $('laptime').textContent=sec.toFixed(1)+' s';say('Took '+sec.toFixed(1)+' seconds to reach '+label());showLaps();
   }
   pv=v;pt=t;
 }
@@ -124,7 +132,6 @@ $('start').onclick=()=>{
   watch=navigator.geolocation.watchPosition(onPos,onError,{enableHighAccuracy:true,maximumAge:0});
   restart();awake();
 };
-$('restart').onclick=restart;
 $('target').onchange=restart;
 $('units').onclick=()=>{mph=!mph;restart();show();};
 $('reset').onclick=()=>{dist=time=max=0;laps=[];restart();show();};
