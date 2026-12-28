@@ -54,7 +54,10 @@ function metres(a,b){
 }
 let goal=0,state='ready',t0=0,pv=0,pt=0,laps=[];
 const label=()=>$('target').value+' '+(mph?'mph':'km/h');
-const say=m=>$('lapmsg').textContent=m;
+const say=m=>{
+  const p=$('lapmsg');p.textContent=m;
+  p.style.color=m.startsWith('Waiting to move')?'#30d158':m.startsWith('Stay still')?'#ff453a':'';
+};
 function restart(){
   const v=Number($('target').value);
   goal=v>0?v/(mph?2.236936:3.6):0;
