@@ -19,75 +19,85 @@ main{max-width:480px;min-height:100%;margin:auto;padding:20px;display:flex;flex-
 .stats b{display:block;font-size:1.4rem;color:#e8912d;font-weight:500}
 .btns{display:flex;gap:10px}
 button{flex:1;font:inherit;border:0;border-radius:18px;padding:16px;background:#333;color:#fff}
-#start{background:#e8912d}
-input{font:inherit;width:100%;min-width:0;border:0;border-radius:18px;padding:14px;background:#222;color:#fff}
-.lap{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;background:#222;border-radius:14px;margin-top:6px;font-size:.95rem}
-.lap button{flex:0 0 auto;width:32px;height:32px;padding:0;border-radius:50%;background:#444;font-size:1.1rem;line-height:1}
-#laptime{font-size:2.4rem;color:#e8912d;font-variant-numeric:tabular-nums}
+.lap{display:flex;gap:10px;align-items:center}
+.lap input{width:5.5em;min-width:0;font:inherit;border:1px solid #333;border-radius:18px;padding:15px;background:#000;color:#fff;text-align:center}
+#track{background:#e8912d;color:#000}
+#lapmsg{color:#8e8e93;min-height:1.4em}
+#laps{list-style:none;padding:0;display:grid;gap:8px}
+#laps li{display:flex;align-items:center;gap:8px;background:#1c1c1e;border-radius:14px;padding:6px 6px 6px 16px;text-align:left}
+#laps span{flex:1}
+#laps button{flex:none;width:44px;height:44px;padding:0;background:none;font-size:1.5rem}
+main{position:relative}
+#status{min-height:40px;padding:0 48px;display:flex;align-items:center;justify-content:center}
+#help{position:absolute;top:20px;right:16px;width:40px;height:40px;padding:0;border-radius:50%;font-size:1.2rem;font-style:italic;font-family:Georgia,serif}
+dialog{margin:auto;width:min(90vw,360px);max-height:85%;overflow:auto;border:0;border-radius:18px;padding:20px;background:#1c1c1e;color:#fff;text-align:left}
+dialog::backdrop{background:rgba(0,0,0,.7)}
+dialog h2{font-size:1.2rem}
+dialog ol{padding-left:20px;margin:12px 0 16px;display:grid;gap:8px;line-height:1.4}
+dialog button{width:100%}
 </style>
 </head>
 <body>
 <main>
-<p id="status" aria-live="polite">Tap Start and allow location</p>
+<button id="help" aria-label="How to use lap tracking">i</button>
+<p id="status" aria-live="polite">Waiting for GPS…</p>
 <div><div id="speed">0</div><div id="unit">km/h</div></div>
 <div class="stats">
 <div><b id="dist">0.00</b><small id="dunit">km</small></div>
 <div><b id="avg">0</b><small>average speed</small></div>
 <div><b id="max">0</b><small>top speed</small></div>
 </div>
-<div>
-<div class="btns"><input id="target" type="number" inputmode="decimal" min="5" placeholder="Target speed" aria-label="Target speed"></div>
-<div id="laptime">0.0 s</div>
-<p id="lapmsg" aria-live="polite">Enter a target speed</p>
-<div id="laps"></div>
-</div>
-<div class="btns"><button id="start">Start</button><button id="units">mph</button><button id="reset">Reset</button></div>
+<div class="lap"><input id="target" type="number" inputmode="decimal" min="1" value="50" aria-label="Target speed"><small id="tunit">km/h</small><button id="track">Track lap</button></div>
+<p id="lapmsg" aria-live="polite"></p>
+<ul id="laps"></ul>
+<div class="btns"><button id="units">mph</button><button id="reset">Reset</button></div>
 </main>
+<dialog id="guide" aria-labelledby="gtitle">
+<h2 id="gtitle">How to track a lap</h2>
+<ol>
+<li>Enter your target speed.</li>
+<li>Tap "Track lap" once the vehicle is at rest. The timer start as soon as the vehicle is in motion.</li>
+<li>Once you reach the target speed, the time taken by you to reach the target speed is recorded and shown.</li>
+<li>Tap “Cancel lap” to give up on a lap.</li>
+<li>For another lap, slow down below the target and tap “Track lap” again.</li>
+</ol>
+<p><small>Don’t operate the phone while driving. Test only where it is safe and legal.</small></p>
+<br><button id="close">Close</button>
+</dialog>
 <script>
 const $=id=>document.getElementById(id);
-let watch=null,last=null,now=0,dist=0,time=0,max=0,mph=false,lock=null;
+let watch=null,last=null,now=0,dist=0,time=0,max=0,mph=false,lock=null,lap=null,still=null,prev=null;
 
 function metres(a,b){
   const r=Math.PI/180;
   const x=(b.longitude-a.longitude)*r*Math.cos((a.latitude+b.latitude)*r/2),y=(b.latitude-a.latitude)*r;
   return Math.hypot(x,y)*6371000;
 }
-let goal=0,state='ready',t0=0,pv=0,pt=0,laps=[];
-const label=()=>$('target').value+' '+(mph?'mph':'km/h');
-const say=m=>{
-  const p=$('lapmsg');p.textContent=m;
-  p.style.color=m.startsWith('Waiting to move')?'#30d158':m.startsWith('Stay still')?'#ff453a':'';
-};
-function restart(){
-  const v=Number($('target').value);
-  goal=v>0?v/(mph?2.236936:3.6):0;
-  state='ready';$('laptime').textContent='0.0 s';
-  say(!goal?'Enter a target speed':watch===null?'Tap Start, then stay still':'Stay still until you see "waiting to move"');
-  showLaps();
+function endLap(msg){
+  lap=null;
+  $('track').textContent='Track lap';
+  $('lapmsg').textContent=msg||'';
 }
-function showLaps(){
-  const box=$('laps');box.replaceChildren();
-  for(const l of laps.slice().reverse()){
-    const row=document.createElement('div');row.className='lap';
-    const txt=document.createElement('span');txt.textContent=l.label+': '+l.s.toFixed(1)+' s';
-    const del=document.createElement('button');del.textContent='×';del.setAttribute('aria-label','Delete this lap');
-    del.onclick=()=>{laps=laps.filter(x=>x!==l);showLaps();};
-    row.append(txt,del);box.append(row);
+function tick(t){
+  if(!now){still=t;prev={t,v:0};if(lap){lap.start=null;$('lapmsg').textContent='Ready. Timer starts when you move.';}return;}
+  if(lap){
+    if(lap.start===null){lap.start=still??t;$('lapmsg').textContent='Timing…';}
+    if(now>=lap.goal){
+      // estimate the moment between two GPS readings when the target was crossed
+      let end=t;
+      if(prev&&prev.t>=lap.start&&now>prev.v)end=prev.t+(t-prev.t)*(lap.goal-prev.v)/(now-prev.v);
+      addLap('Took '+((end-lap.start)/1000).toFixed(1)+' seconds to achieve '+lap.label);
+      endLap();
+    }
   }
+  still=null;prev={t,v:now};
 }
-function lap(v,t){
-  if(!goal||state==='done'){pv=v;pt=t;return;}
-  if(state==='running'&&t-pt>5000){state='ready';say('GPS gap. Stop to try again.');}
-  if(!v){state='armed';$('laptime').textContent='0.0 s';say('Waiting to move');}
-  else if(state==='armed'){state='running';t0=pt;say('Timing…');}
-  if(state==='running'&&v>=goal){
-    const sec=(pt+(goal-pv)/(v-pv)*(t-pt)-t0)/1000;
-    state='done';laps.push({label:label(),s:sec});
-    $('laptime').textContent=sec.toFixed(1)+' s';say('Took '+sec.toFixed(1)+' seconds to reach '+label());showLaps();
-  }
-  pv=v;pt=t;
+function addLap(text){
+  const li=document.createElement('li'),s=document.createElement('span'),x=document.createElement('button');
+  s.textContent=text;x.textContent='×';x.setAttribute('aria-label','Close');
+  x.onclick=()=>li.remove();
+  li.append(s,x);$('laps').prepend(li);
 }
-setInterval(()=>{if(state==='running')$('laptime').textContent=((Date.now()-t0)/1000).toFixed(1)+' s';},100);
 function show(){
   const k=mph?2.236936:3.6,d=mph?1609.344:1000;
   $('speed').textContent=Math.round(now*k);
@@ -97,10 +107,11 @@ function show(){
   $('unit').textContent=mph?'mph':'km/h';
   $('dunit').textContent=mph?'miles':'km';
   $('units').textContent=mph?'km/h':'mph';
+  $('tunit').textContent=mph?'mph':'km/h';
 }
 function onPos(p){
   const c=p.coords;
-  if(c.accuracy>30){now=0;if(state!=='done'){state='ready';if(goal)say('Weak signal. Stop to try again.');}$('status').textContent='Weak GPS signal. Move under open sky.';return show();}
+  if(c.accuracy>30){now=0;$('status').textContent='Weak GPS signal. Move under open sky.';return show();}
   $('status').textContent='Accuracy ±'+Math.round(c.accuracy)+' m';
   if(!last){last=p;return;}
   const dt=(p.timestamp-last.timestamp)/1000;
@@ -110,35 +121,48 @@ function onPos(p){
   const v=has?c.speed:moved/dt;
   // Below about 2 km/h is usually GPS drift
   now=v<0.6||(!has&&moved<c.accuracy/2)?0:v;
-  lap(now,p.timestamp);
-  if(!has&&!now&&dt<10)return show();
+  if(!has&&!now&&dt<10){tick(p.timestamp);return show();}
   if(now){dist+=moved;time+=dt;max=Math.max(max,now);}
-  last=p;show();
+  last=p;tick(p.timestamp);show();
 }
 function onError(e){
-  if(e.code===1){stop();$('status').textContent='Location is blocked. Allow it in your browser settings.';}
+  if(e.code===1){
+    navigator.geolocation.clearWatch(watch);watch=null;now=0;last=null;endLap();show();
+    if(lock)lock.release().catch(()=>{});
+    $('status').textContent='Location is blocked. Allow it in your browser settings, then reopen the app.';
+  }
   else $('status').textContent='Waiting for GPS…';
 }
 async function awake(){
   try{lock=await navigator.wakeLock.request('screen');if(watch===null)lock.release();}catch(e){}
 }
-function stop(){
-  navigator.geolocation.clearWatch(watch);
-  watch=null;now=0;last=null;
-  if(lock)lock.release().catch(()=>{});
-  $('start').textContent='Start';$('status').textContent='Stopped';restart();show();
-}
-$('start').onclick=()=>{
-  if(watch!==null)return stop();
+function start(){
   if(!navigator.geolocation){$('status').textContent='This browser has no GPS access.';return;}
-  $('status').textContent='Waiting for GPS…';$('start').textContent='Stop';
+  $('status').textContent='Waiting for GPS…';
   watch=navigator.geolocation.watchPosition(onPos,onError,{enableHighAccuracy:true,maximumAge:0});
-  restart();awake();
+  awake();
+}
+$('track').onclick=()=>{
+  if(lap)return endLap();
+  const n=parseFloat($('target').value),unit=mph?'mph':'km/h',goal=n/(mph?2.236936:3.6);
+  if(!(n>0))return endLap('Enter a target speed first.');
+  if(watch===null)return endLap('GPS is off. Allow location, then reopen the app.');
+  if(now>=goal)return endLap('You are already at that speed. Slow down or set a higher target.');
+  lap={goal,label:n+' '+unit,start:now?Date.now():null};
+  $('track').textContent='Cancel lap';
+  $('lapmsg').textContent=now?'Timing…':'Ready. Timer starts when you move.';
 };
-$('target').onchange=restart;
-$('units').onclick=()=>{mph=!mph;restart();show();};
-$('reset').onclick=()=>{dist=time=max=0;laps=[];restart();show();};
+$('help').onclick=()=>$('guide').showModal();
+$('close').onclick=()=>$('guide').close();
+$('units').onclick=()=>{
+  const n=parseFloat($('target').value);
+  mph=!mph;
+  if(n>0)$('target').value=Math.round(n*(mph?0.621371:1.609344));
+  show();
+};
+$('reset').onclick=()=>{dist=time=max=0;endLap();show();};
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&watch!==null)awake();});
+start();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
 </script>
 </body>
